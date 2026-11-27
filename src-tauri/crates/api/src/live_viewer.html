@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0b0d">
+<meta name="robots" content="noindex">
+<title>Live — Rhema</title>
+<style>
+  :root {
+    --bg: #0b0b0d;
+    --fg: #f4f1ea;
+    --muted: #9a968d;
+    --accent: #e8c46a;
+    --pad: 20px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  main {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: calc(var(--pad) + env(safe-area-inset-top)) calc(var(--pad) + env(safe-area-inset-right))
+             calc(var(--pad) + 28px + env(safe-area-inset-bottom)) calc(var(--pad) + env(safe-area-inset-left));
+    max-width: 46em;
+    margin: 0 auto;
+  }
+  #ref {
+    margin: 0 0 0.9em;
+    color: var(--accent);
+    font-size: clamp(15px, 4vw, 22px);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  #text {
+    margin: 0;
+    font-size: clamp(22px, 6.2vw, 40px);
+    line-height: 1.45;
+    font-weight: 500;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+  }
+  #text sup {
+    color: var(--muted);
+    font-size: 0.5em;
+    font-weight: 600;
+    margin-right: 0.15em;
+    vertical-align: 0.8em;
+    line-height: 0;
+  }
+  #footer {
+    margin: 1.2em 0 0;
+    color: var(--muted);
+    font-size: clamp(13px, 3.4vw, 18px);
+  }
+  #empty {
+    color: var(--muted);
+    text-align: center;
+    font-size: clamp(16px, 4.5vw, 22px);
+  }
+  #status {
+    position: fixed;
+    left: 50%;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--muted);
+    font-size: 13px;
+    pointer-events: none;
+  }
+  [hidden] { display: none !important; }
+  @media (orientation: landscape) and (max-height: 500px) {
+    main { justify-content: flex-start; }
+    #text { font-size: clamp(20px, 4.2vw, 34px); }
+  }
+</style>
+</head>
+<body>
+<main aria-live="polite">
+  <div id="slide" hidden>
+    <p id="ref"></p>
+    <p id="text"></p>
+    <p id="footer" hidden></p>
+  </div>
+  <p id="empty">Waiting for the next slide…</p>
+</main>
+<div id="status" role="status" hidden>Reconnecting…</div>
+<script>
+(function () {
+  "use strict";
+  var EVENTS_URL = "/api/v1/live/events";
+  var STATE_URL = "/api/v1/live";
+  var POLL_MS = 2000;
+  var FALLBACK_AFTER_MS = 4000;
+
+  var el = {
+    slide: document.getElementById("slide"),
+    ref: document.getElementById("ref"),
+    text: document.getElementById("text"),
+    footer: document.getElementById("footer"),
+    empty: document.getElementById("empty"),
+    status: document.getElementById("status")
+  };
+
+  var shownSeq = null;
+  var shownKey = null;
+  var source = null;
+  var sseOpen = false;
+  var pollTimer = null;
+  var fallbackTimer = null;
+  var reopenTimer = null;
+  var pollOk = false;
+  var troubled = false; // set once a connection attempt fails
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function render(state) {
+    if (!state || typeof state.seq !== "number") return;
+    var key = JSON.stringify(state.slide || null);
+    if (state.seq === shownSeq && key === shownKey) return;
+    shownSeq = state.seq;
+    shownKey = key;
+
+    var slide = state.slide;
+    if (!slide) {
+      el.slide.hidden = true;
+      el.empty.hidden = false;
+      return;
+    }
+
+    el.ref.textContent = slide.reference || "";
+    el.ref.hidden = !slide.reference;
+
+    clear(el.text);
+    var segs = slide.segments || [];
+    for (var i = 0; i < segs.length; i++) {
+      var seg = segs[i];
+      if (seg.verseNumber !== undefined && seg.verseNumber !== null) {
+        var sup = document.createElement("sup");
+        sup.textContent = String(seg.verseNumber);
+        el.text.appendChild(sup);
+      }
+      el.text.appendChild(document.createTextNode(seg.text || ""));
+      if (seg.breakAfter) {
+        el.text.appendChild(document.createElement("br"));
+      } else if (i < segs.length - 1) {
+        el.text.appendChild(document.createTextNode(" "));
+      }
+    }
+
+    el.footer.textContent = slide.footerLabel || "";
+    el.footer.hidden = !slide.footerLabel;
+
+    el.empty.hidden = true;
+    el.slide.hidden = false;
+  }
+
+  function updateStatus() {
+    el.status.hidden = !troubled || sseOpen || pollOk;
+  }
+
+  // --- Polling fallback, used only while the event stream is down ---
+
+  function poll() {
+    var xhr = new XMLHttpRequest();
+    xhr.open("GET", STATE_URL + "?t=" + Date.now(), true);
+    xhr.timeout = POLL_MS * 2;
+    xhr.onload = function () {
+      if (xhr.status === 200) {
+        try {
+          render(JSON.parse(xhr.responseText));
+          pollOk = true;
+        } catch (e) {
+          pollOk = false;
+        }
+      } else {
+        pollOk = false;
+      }
+      updateStatus();
+    };
+    xhr.onerror = xhr.ontimeout = function () {
+      pollOk = false;
+      updateStatus();
+    };
+    xhr.send();
+  }
+
+  function startPolling() {
+    if (pollTimer || sseOpen) return;
+    poll();
+    pollTimer = setInterval(poll, POLL_MS);
+  }
+
+  function stopPolling() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = null;
+    pollOk = false;
+  }
+
+  function armFallback() {
+    if (fallbackTimer) return;
+    fallbackTimer = setTimeout(function () {
+      fallbackTimer = null;
+      if (!sseOpen) {
+        troubled = true;
+        updateStatus();
+        startPolling();
+      }
+    }, FALLBACK_AFTER_MS);
+  }
+
+  // --- Event stream ---
+
+  function onMessage(ev) {
+    try {
+      render(JSON.parse(ev.data));
+    } catch (e) { /* ignore a malformed event */ }
+  }
+
+  function connect() {
+    if (reopenTimer) { clearTimeout(reopenTimer); reopenTimer = null; }
+    if (source) { source.close(); source = null; }
+    sseOpen = false;
+    if (!window.EventSource) { startPolling(); return; }
+
+    var es = new EventSource(EVENTS_URL);
+    source = es;
+    es.onopen = function () {
+      if (source !== es) return;
+      sseOpen = true;
+      // The server sends the full state on every connect; always show it,
+      // in case the app restarted and its counter started over.
+      shownSeq = null;
+      if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+      stopPolling();
+      updateStatus();
+    };
+    es.onmessage = function (ev) {
+      if (source === es) onMessage(ev);
+    };
+    es.onerror = function () {
+      if (source !== es) return;
+      sseOpen = false;
+      troubled = true;
+      if (!pollTimer) pollOk = false;
+      updateStatus();
+      armFallback();
+      // The browser retries on its own unless it gave up for good.
+      if (es.readyState === 2) {
+        reopenTimer = setTimeout(connect, POLL_MS * 2);
+      }
+    };
+    armFallback();
+  }
+
+  // --- Keep the screen on where the browser allows it ---
+
+  var wakeLock = null;
+  function requestWakeLock() {
+    try {
+      if (!navigator.wakeLock || document.visibilityState !== "visible") return;
+      navigator.wakeLock.request("screen").then(function (lock) {
+        wakeLock = lock;
+      }, function () { /* not allowed here; that's fine */ });
+    } catch (e) { /* unsupported */ }
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    requestWakeLock();
+    // A phone that slept may hold a dead connection: resync and reconnect.
+    poll();
+    connect();
+  });
+
+  updateStatus();
+  connect();
+  requestWakeLock();
+})();
+</script>
+</body>
+</html>

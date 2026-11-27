@@ -6,6 +6,15 @@ Fork releases of Rhema (rhema_sop). Dates are release dates.
 
 ### Added
 
+- **Live Viewer**: a read-only web page with the verse or lyrics on air, for
+  phones on the same Wi-Fi, so the congregation can keep reading when the
+  projector or HDMI fails. Turn it on in Settings → Remote Control; it shows
+  the address and a QR code to scan, and starts again at launch if it was
+  left on. It follows the output exactly — empty while off air, blanked or
+  showing a slide or video — except that phones don't fade out after the
+  idle timeout. It serves on port 8090, separate from the remote-control
+  API, and can't control anything. Guest Wi-Fi with client isolation blocks
+  it; see `documentation/live-viewer.md`.
 - **Delete all songs** from the catalog in one step, via the new overflow
   menu in the Song catalog header. A confirmation dialog states how many
   songs go, offers Export first for a backup, and notes that the current

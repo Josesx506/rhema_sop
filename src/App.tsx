@@ -1,11 +1,13 @@
 import { Dashboard } from "@/components/layout/dashboard"
 import { useBroadcastOutputs } from "@/hooks/use-broadcast-outputs"
 import { useRemoteControl } from "@/hooks/use-remote-control"
+import { useLiveViewerSync } from "@/hooks/use-live-viewer-sync"
 import { TutorialOverlay } from "@/components/tutorial/tutorial-overlay"
 import { Toaster } from "sonner"
 
 export function App() {
   useRemoteControl()
+  useLiveViewerSync()
   useBroadcastOutputs()
   return (
     <>

@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core"
 import { Button } from "@/components/ui/button"
 import { DiagnosticsSection } from "@/components/settings/diagnostics-section"
 import { WhisperModelSection } from "@/components/settings/whisper-model-section"
+import { LiveViewerSection } from "@/components/settings/live-viewer-section"
+import { StatusDot } from "@/components/settings/status-dot"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import {
@@ -851,6 +853,8 @@ function RemoteControlSection() {
 
   return (
     <div className="flex flex-col gap-6">
+      <LiveViewerSection />
+
       {/* OSC */}
       <div className="flex flex-col gap-3">
         <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -1041,21 +1045,6 @@ function HelpSection() {
           </div>
         </div>
       </div>
-    </div>
-  )
-}
-
-function StatusDot({ running }: { running: boolean }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <div
-        className={`size-2 rounded-full ${
-          running ? "bg-emerald-500 animate-pulse" : "bg-muted-foreground/30"
-        }`}
-      />
-      <span className="text-[0.625rem] text-muted-foreground">
-        {running ? "Listening" : "Stopped"}
-      </span>
     </div>
   )
 }

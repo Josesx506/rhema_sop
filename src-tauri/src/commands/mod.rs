@@ -4,6 +4,7 @@ pub mod broadcast;
 pub mod detection;
 pub mod diagnostics;
 pub mod fonts;
+pub mod live_viewer;
 pub mod remote;
 pub mod stt;
 pub mod whisper_model;

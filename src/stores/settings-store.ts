@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { load, type Store } from "@tauri-apps/plugin-store"
+import { DEFAULT_LIVE_VIEWER_PORT } from "@/lib/live-viewer"
 
 type SttProvider = "deepgram" | "whisper"
 
@@ -39,6 +40,10 @@ interface SettingsState {
   sttProvider: SttProvider
   /** Fork: ggml model file used by the local Whisper provider. */
   whisperModel: string
+  /** Fork: serve the read-only Live Viewer page (start it at launch). */
+  liveViewerEnabled: boolean
+  /** Fork: TCP port for the Live Viewer page; separate from the remote API. */
+  liveViewerPort: number
 
   setDeepgramApiKey: (key: string | null) => void
   setOpenaiApiKey: (key: string | null) => void
@@ -56,6 +61,8 @@ interface SettingsState {
   setOnboardingComplete: (complete: boolean) => void
   setSttProvider: (provider: SttProvider) => void
   setWhisperModel: (model: string) => void
+  setLiveViewerEnabled: (enabled: boolean) => void
+  setLiveViewerPort: (port: number) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -75,6 +82,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   onboardingComplete: false,
   sttProvider: "deepgram",
   whisperModel: "ggml-large-v3-turbo-q8_0.bin",
+  liveViewerEnabled: false,
+  liveViewerPort: DEFAULT_LIVE_VIEWER_PORT,
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setOpenaiApiKey: (openaiApiKey) => set({ openaiApiKey }),
@@ -92,6 +101,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setOnboardingComplete: (onboardingComplete) => set({ onboardingComplete }),
   setSttProvider: (sttProvider) => set({ sttProvider }),
   setWhisperModel: (whisperModel) => set({ whisperModel }),
+  setLiveViewerEnabled: (liveViewerEnabled) => set({ liveViewerEnabled }),
+  setLiveViewerPort: (liveViewerPort) => set({ liveViewerPort }),
 }))
 
 const PERSISTED_KEYS = [
@@ -111,6 +122,8 @@ const PERSISTED_KEYS = [
   "onboardingComplete",
   "sttProvider",
   "whisperModel",
+  "liveViewerEnabled",
+  "liveViewerPort",
 ] as const satisfies readonly (keyof SettingsState)[]
 
 let tauriStore: Store | null = null

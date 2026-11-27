@@ -96,6 +96,7 @@ pub fn run() {
         .manage(Mutex::new(rhema_detection::ReadingMode::new()))
         .manage(Mutex::new(commands::remote::OscRuntime::new()))
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))
+        .manage(Mutex::new(commands::live_viewer::LiveViewerRuntime::new()))
         .invoke_handler(tauri::generate_handler![
             commands::bible::list_translations,
             commands::bible::list_books,
@@ -138,6 +139,10 @@ pub fn run() {
             commands::remote::stop_http,
             commands::remote::get_http_status,
             commands::remote::update_remote_status,
+            commands::live_viewer::start_live_viewer,
+            commands::live_viewer::stop_live_viewer,
+            commands::live_viewer::get_live_viewer_status,
+            commands::live_viewer::update_live_slide,
         ])
         // Tauri only exits once every window is gone, and the broadcast
         // projector windows (`broadcast-*`, hidden for NDI or fullscreen on a

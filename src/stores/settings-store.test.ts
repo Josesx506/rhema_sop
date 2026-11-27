@@ -114,6 +114,36 @@ describe("settings store", () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
+  it("live viewer defaults to off on port 8090", async () => {
+    mockGet.mockResolvedValue(null)
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+
+    expect(useSettingsStore.getState().liveViewerEnabled).toBe(false)
+    expect(useSettingsStore.getState().liveViewerPort).toBe(8090)
+  })
+
+  it("live viewer settings hydrate from and persist to disk", async () => {
+    mockGet.mockImplementation(async (key: string) => {
+      if (key === "liveViewerEnabled") return true
+      if (key === "liveViewerPort") return 9000
+      return null
+    })
+
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().liveViewerEnabled).toBe(true)
+    expect(useSettingsStore.getState().liveViewerPort).toBe(9000)
+
+    useSettingsStore.getState().setLiveViewerEnabled(false)
+    useSettingsStore.getState().setLiveViewerPort(8091)
+    await flushSave()
+
+    expect(mockSet).toHaveBeenCalledWith("liveViewerEnabled", false)
+    expect(mockSet).toHaveBeenCalledWith("liveViewerPort", 8091)
+  })
+
   it("hydrate handles load rejection gracefully", async () => {
     mockLoad.mockRejectedValue(new Error("store not available"))
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {})
