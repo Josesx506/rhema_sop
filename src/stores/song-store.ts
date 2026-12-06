@@ -6,7 +6,7 @@ import { expandSong } from "@/lib/songs/block-expansion"
 import { blockToRenderData } from "@/lib/songs/song-to-render-data"
 import { SAMPLE_SONG } from "@/lib/songs/sample-song"
 import { resolveSetlist, type SetlistExport } from "@/lib/songs/setlist-file"
-import { dedupeIncomingSongs } from "@/lib/songs/song-dedupe"
+import { dedupeIncomingSongs, mergeIncomingSongs } from "@/lib/songs/song-dedupe"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 
 interface FlatBlockRef {
@@ -38,10 +38,17 @@ interface SongState {
    * deleting songs one at a time. */
   deleteAllSongs: () => number
   /** Bulk-merge already-fully-formed songs (e.g. from a catalog JSON import).
-   * Appends, never overwrites; songs already in the catalog (by title +
-   * artist, see songIdentityKey) and repeats within the batch are dropped.
+   * Songs already in the catalog (by title + artist, see songIdentityKey)
+   * and repeats within the batch are dropped. With `updateExisting`, a
+   * catalog song is instead replaced in place (same id) when the incoming
+   * copy has a later `updatedAt` and different content; only the catalog
+   * JSON import asks for this, as other formats carry no edit date. A
+   * setlist already built keeps the blocks it was added with.
    * Returns a summary for the operator toast. */
-  importSongs: (songs: Song[]) => { added: number; duplicates: number }
+  importSongs: (
+    songs: Song[],
+    options?: { updateExisting?: boolean }
+  ) => { added: number; updated: number; duplicates: number }
   setSearchQuery: (query: string) => void
   /** Catalog list order (session-only). Alphabetical by default: insertion
    * order buried every import at the bottom of a few hundred songs. */
@@ -157,12 +164,20 @@ export const useSongStore = create<SongState>((set, get) => ({
     if (count > 0) set({ songs: [] })
     return count
   },
-  importSongs: (songs) => {
-    let summary = { added: 0, duplicates: 0 }
+  importSongs: (songs, options) => {
+    let summary = { added: 0, updated: 0, duplicates: 0 }
     set((s) => {
-      const { added, duplicates } = dedupeIncomingSongs(songs, s.songs)
-      summary = { added: added.length, duplicates: duplicates.length }
-      return added.length > 0 ? { songs: [...s.songs, ...added] } : {}
+      const merged = options?.updateExisting
+        ? mergeIncomingSongs(songs, s.songs)
+        : { ...dedupeIncomingSongs(songs, s.songs), updated: [] as Song[] }
+      const { updated, duplicates } = merged
+      // A file that carries no edit date still needs one once it lands here.
+      const now = Date.now()
+      const added = merged.added.map((song) => (song.updatedAt > 0 ? song : { ...song, updatedAt: now }))
+      summary = { added: added.length, updated: updated.length, duplicates: duplicates.length }
+      if (added.length === 0 && updated.length === 0) return {}
+      const replacements = new Map(updated.map((song) => [song.id, song]))
+      return { songs: [...s.songs.map((song) => replacements.get(song.id) ?? song), ...added] }
     })
     return summary
   },

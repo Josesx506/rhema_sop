@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { dedupeIncomingSongs, songIdentityKey } from "./song-dedupe"
+import { dedupeIncomingSongs, mergeIncomingSongs, sameSongContent, songIdentityKey } from "./song-dedupe"
 import type { Song } from "@/types/songs"
 
 function song(id: string, title: string, artist = ""): Song {
@@ -99,5 +99,81 @@ describe("dedupeIncomingSongs", () => {
 
   it("returns empty results for an empty import", () => {
     expect(dedupeIncomingSongs([], [song("a", "Grace")])).toEqual({ added: [], duplicates: [] })
+  })
+})
+
+describe("sameSongContent", () => {
+  it("ignores ids and dates", () => {
+    expect(sameSongContent(song("a", "Grace"), { ...song("b", "Grace"), createdAt: 9, updatedAt: 9 })).toBe(true)
+  })
+
+  it("sees changed lines and a changed arrangement", () => {
+    const base = song("a", "Grace")
+    const reworded = { ...song("b", "Grace"), sections: [{ id: "b-v1", label: "Verse 1", lines: ["other"] }] }
+    const repeated = { ...song("c", "Grace"), arrangement: ["c-v1", "c-v1"] }
+
+    expect(sameSongContent(base, reworded)).toBe(false)
+    expect(sameSongContent(base, repeated)).toBe(false)
+  })
+})
+
+describe("mergeIncomingSongs", () => {
+  const edited = (id: string, title: string, updatedAt: number): Song => ({
+    ...song(id, title),
+    sections: [{ id: `${id}-v1`, label: "Verse 1", lines: [`words at ${updatedAt}`] }],
+    updatedAt,
+  })
+
+  it("replaces a catalog song with a newer copy, keeping its id and createdAt", () => {
+    const existing = [song("a", "Grace")]
+    const newer = edited("fresh", "grace", 50)
+
+    const { added, updated, duplicates } = mergeIncomingSongs([newer], existing)
+
+    expect(added).toEqual([])
+    expect(duplicates).toEqual([])
+    expect(updated).toEqual([{ ...newer, id: "a", createdAt: 1 }])
+  })
+
+  it("treats an older or same-age copy as a duplicate", () => {
+    const existing = [edited("a", "Grace", 50)]
+
+    const { updated, duplicates } = mergeIncomingSongs([edited("b", "Grace", 49), edited("c", "Grace", 50)], existing)
+
+    expect(updated).toEqual([])
+    expect(duplicates.map((s) => s.id)).toEqual(["b", "c"])
+  })
+
+  it("treats a newer copy with identical content as a duplicate", () => {
+    const { updated, duplicates } = mergeIncomingSongs([{ ...song("b", "Grace"), updatedAt: 99 }], [song("a", "Grace")])
+
+    expect(updated).toEqual([])
+    expect(duplicates).toHaveLength(1)
+  })
+
+  it("never lets an undated copy replace a catalog song", () => {
+    const { updated } = mergeIncomingSongs([edited("b", "Grace", 0)], [song("a", "Grace")])
+
+    expect(updated).toEqual([])
+  })
+
+  it("keeps the newest of several copies in one file", () => {
+    const incoming = [edited("b", "Grace", 20), edited("c", "Grace", 30), edited("d", "Grace", 25)]
+
+    const { updated, duplicates } = mergeIncomingSongs(incoming, [song("a", "Grace")])
+
+    expect(updated).toEqual([{ ...incoming[1], id: "a", createdAt: 1 }])
+    expect(duplicates.map((s) => s.id)).toEqual(["d"])
+  })
+
+  it("still adds new songs and collapses their repeats", () => {
+    const { added, updated, duplicates } = mergeIncomingSongs(
+      [edited("b", "Peace", 5), edited("c", "Peace", 9)],
+      [song("a", "Grace")]
+    )
+
+    expect(added.map((s) => s.id)).toEqual(["b"])
+    expect(updated).toEqual([])
+    expect(duplicates.map((s) => s.id)).toEqual(["c"])
   })
 })

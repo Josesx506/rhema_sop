@@ -26,9 +26,10 @@ export async function exportCatalog(songs: Song[]): Promise<void> {
 
 /**
  * Opens a native file dialog, parses + validates a catalog export, and
- * returns songs with fresh ids so importing never collides with (or
- * overwrites) anything already in the catalog. Returns null if the user
- * cancels the dialog.
+ * returns songs with fresh ids, so an import can never collide with catalog
+ * ids. Each song keeps the file's `updatedAt`: the store compares it with the
+ * catalog copy to decide whether a re-imported song replaces the one already
+ * there. Returns null if the user cancels the dialog.
  */
 export async function importCatalogFile(): Promise<Song[] | null> {
   const selected = await open({
@@ -53,7 +54,20 @@ export async function importCatalogFile(): Promise<Song[] | null> {
     throw new Error("Invalid catalog file: not a Rhema song catalog export")
   }
 
-  return data.songs.map((song) => cloneSongWithFreshIds(song))
+  return data.songs.map((song) => ({
+    ...cloneSongWithFreshIds(song),
+    updatedAt: fileUpdatedAt(song),
+  }))
+}
+
+/**
+ * The song's last-edited time as written in the file, or 0 when the file
+ * gives none. Zero is older than every catalog song, so an undated copy is
+ * never mistaken for a newer version.
+ */
+function fileUpdatedAt(song: Song): number {
+  const value: unknown = song.updatedAt
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
 }
 
 /**

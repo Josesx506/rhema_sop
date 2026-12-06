@@ -1,10 +1,14 @@
 /**
  * Validate drafted songs and append them to the local song catalog.
  *
- *   bun .claude/skills/format-songs/add-songs.ts <draft.json> [--write] [--allow-duplicate] [--catalog <path>]
+ *   bun .claude/skills/format-songs/add-songs.ts <draft.json> [--write] [--update] [--allow-duplicate] [--catalog <path>]
  *
  * Draft format: an array of { title, artist, ccliNumber?, sections: [{ label, lines }], arrangement: [label] }.
  * Without --write this only validates and previews.
+ *
+ * --update replaces a catalog song with the same title and artist instead of
+ * rejecting it. The song keeps its id and createdAt and gets a new updatedAt,
+ * which is what makes the app's Catalog JSON import overwrite its older copy.
  */
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -31,7 +35,7 @@ const option = (name: string) => {
 
 const draftPath = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--catalog")
 if (!draftPath) {
-  console.error("usage: add-songs.ts <draft.json> [--write] [--allow-duplicate] [--catalog <path>]")
+  console.error("usage: add-songs.ts <draft.json> [--write] [--update] [--allow-duplicate] [--catalog <path>]")
   process.exit(2)
 }
 
@@ -46,15 +50,22 @@ if (catalog.format !== "rhema-song-catalog" || !Array.isArray(catalog.songs)) {
 }
 
 const key = (title: string, artist = "") => `${title.trim().toLowerCase()}|${artist.trim().toLowerCase()}`
-const existing = new Set(catalog.songs.map((s: { title: string; artist: string }) => key(s.title, s.artist)))
+interface CatalogSong {
+  id: string
+  title: string
+  artist: string
+  createdAt: number
+}
+const existing = new Map<string, CatalogSong>(catalog.songs.map((s: CatalogSong) => [key(s.title, s.artist), s]))
 
 const errors: string[] = []
 const now = Date.now()
 const songs = drafts.map((draft) => {
   const where = `"${draft.title}"`
   if (!draft.title?.trim()) errors.push("song with empty title")
-  if (existing.has(key(draft.title, draft.artist)) && !flag("--allow-duplicate")) {
-    errors.push(`${where}: already in the catalog (use --allow-duplicate to add anyway)`)
+  const previous = flag("--update") ? existing.get(key(draft.title, draft.artist)) : undefined
+  if (existing.has(key(draft.title, draft.artist)) && !previous && !flag("--allow-duplicate")) {
+    errors.push(`${where}: already in the catalog (use --update to replace it, or --allow-duplicate to add a copy)`)
   }
 
   const idByLabel = new Map<string, string>()
@@ -82,11 +93,12 @@ const songs = drafts.map((draft) => {
     sections,
     arrangement: draft.arrangement.map((label) => idByLabel.get(label) ?? label),
     linesPerBlock: 0,
-    id: crypto.randomUUID(),
-    createdAt: now,
+    id: previous?.id ?? crypto.randomUUID(),
+    createdAt: previous?.createdAt ?? now,
     updatedAt: now,
   }
 })
+const replacedIds = new Set(songs.map((song) => song.id).filter((id) => catalog.songs.some((s: CatalogSong) => s.id === id)))
 
 // Preview the arrangement as the setlist shows it: consecutive repeats collapse to "Label (xN)".
 for (const [i, draft] of drafts.entries()) {
@@ -97,7 +109,7 @@ for (const [i, draft] of drafts.entries()) {
     if (match && match[1] === label) collapsed[collapsed.length - 1] = `${label} (x${Number(match[2] ?? 1) + 1})`
     else collapsed.push(label)
   }
-  console.log(`${draft.title} — ${draft.artist ?? ""}`)
+  console.log(`${draft.title} — ${draft.artist ?? ""}${replacedIds.has(songs[i].id) ? "  [replaces catalog entry]" : ""}`)
   console.log(`  ${songs[i].sections.length} sections; ${collapsed.join(" → ")}`)
 }
 
@@ -115,7 +127,9 @@ const stamp = new Date(now).toISOString().replace(/[:.]/g, "-")
 const backupPath = catalogPath.replace(/\.json$/, `.backup-${stamp}.json`)
 copyFileSync(catalogPath, backupPath)
 
-catalog.songs.push(...songs)
+const byId = new Map(songs.map((song) => [song.id, song]))
+catalog.songs = catalog.songs.map((s: CatalogSong) => byId.get(s.id) ?? s)
+catalog.songs.push(...songs.filter((song) => !replacedIds.has(song.id)))
 catalog.exportedAt = now
 writeFileSync(catalogPath, `${JSON.stringify(catalog, null, 2)}\n`)
 
@@ -125,6 +139,6 @@ writeFileSync(
   `${JSON.stringify({ format: "rhema-song-catalog", version: catalog.version ?? 1, exportedAt: now, songs }, null, 2)}\n`,
 )
 
-console.log(`\nAdded ${songs.length} song(s) to ${catalogPath}`)
+console.log(`\nAdded ${songs.length - replacedIds.size}, replaced ${replacedIds.size} song(s) in ${catalogPath}`)
 console.log(`Backup:         ${backupPath}`)
 console.log(`Import in app:  ${importPath}`)

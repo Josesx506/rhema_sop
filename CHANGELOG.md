@@ -32,6 +32,15 @@ Fork releases of Rhema (rhema_sop). Dates are release dates.
 
 ### Changed
 
+- **Re-importing a catalog JSON updates songs that changed.** Each song in
+  an export already carries a last-edited date; Import → Catalog JSON now
+  compares it with the copy in the catalog (matched by title + artist) and
+  replaces the catalog copy when the file's is later and the lyrics or
+  structure differ. Older, undated and identical copies are still skipped,
+  so an old export can't roll back a newer edit, and the toast reports how
+  many songs were updated. The song keeps its id, so saved setlists still
+  find it; a setlist already built keeps the blocks it was added with until
+  the song is re-added. Other import formats still never overwrite.
 - **Reading mode follows a preacher verse by verse** after a reference like
   "Genesis 1 verses 3 to 5", without them having to call out each verse.
   Each utterance is matched in word order against the current verse and the

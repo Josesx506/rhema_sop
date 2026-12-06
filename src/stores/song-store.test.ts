@@ -102,7 +102,7 @@ describe("song store catalog CRUD", () => {
     expect(songs).toHaveLength(2)
     expect(songs[0]).toEqual(existing)
     expect(songs[1]).toEqual(incoming)
-    expect(summary).toEqual({ added: 1, duplicates: 0 })
+    expect(summary).toEqual({ added: 1, updated: 0, duplicates: 0 })
   })
 
   it("importSongs skips songs already in the catalog even with fresh ids", async () => {
@@ -119,7 +119,7 @@ describe("song store catalog CRUD", () => {
 
     const summary = useSongStore.getState().importSongs([reimported, fresh])
 
-    expect(summary).toEqual({ added: 1, duplicates: 1 })
+    expect(summary).toEqual({ added: 1, updated: 0, duplicates: 1 })
     expect(useSongStore.getState().songs.map((s) => s.title)).toEqual([
       "Amazing Grace",
       "Come Thou Fount",
@@ -132,7 +132,7 @@ describe("song store catalog CRUD", () => {
       .getState()
       .importSongs([makeSong({ title: "Grace" }), makeSong({ title: "grace" }), makeSong({ title: "Peace" })])
 
-    expect(summary).toEqual({ added: 2, duplicates: 1 })
+    expect(summary).toEqual({ added: 2, updated: 0, duplicates: 1 })
     expect(useSongStore.getState().songs).toHaveLength(2)
   })
 
@@ -143,8 +143,63 @@ describe("song store catalog CRUD", () => {
 
     const summary = useSongStore.getState().importSongs([makeSong({ title: "Grace", artist: "" })])
 
-    expect(summary).toEqual({ added: 0, duplicates: 1 })
+    expect(summary).toEqual({ added: 0, updated: 0, duplicates: 1 })
     expect(useSongStore.getState().songs).toBe(before)
+  })
+
+  it("importSongs with updateExisting replaces an older catalog copy in place", async () => {
+    const { useSongStore } = await import("./song-store")
+    const old = makeSong({
+      title: "Grace",
+      artist: "",
+      sections: [makeSection({ lines: ["old words"] })],
+      createdAt: 100,
+      updatedAt: 100,
+    })
+    const other = makeSong({ title: "Peace", artist: "" })
+    useSongStore.setState({ songs: [old, other] })
+    const section = makeSection({ lines: ["new words"] })
+    const newer = makeSong({ title: "Grace", artist: "", sections: [section], arrangement: [section.id], updatedAt: 200 })
+
+    const summary = useSongStore.getState().importSongs([newer], { updateExisting: true })
+
+    expect(summary).toEqual({ added: 0, updated: 1, duplicates: 0 })
+    const songs = useSongStore.getState().songs
+    expect(songs).toHaveLength(2)
+    expect(songs[0]).toEqual({ ...newer, id: old.id, createdAt: 100 })
+    expect(songs[1]).toBe(other)
+  })
+
+  it("importSongs with updateExisting keeps the catalog copy when the file is older", async () => {
+    const { useSongStore } = await import("./song-store")
+    const current = makeSong({ title: "Grace", artist: "", sections: [makeSection({ lines: ["edited"] })], updatedAt: 200 })
+    useSongStore.setState({ songs: [current] })
+    const stale = makeSong({ title: "Grace", artist: "", sections: [makeSection({ lines: ["old"] })], updatedAt: 100 })
+
+    const summary = useSongStore.getState().importSongs([stale], { updateExisting: true })
+
+    expect(summary).toEqual({ added: 0, updated: 0, duplicates: 1 })
+    expect(useSongStore.getState().songs).toEqual([current])
+  })
+
+  it("importSongs never overwrites without updateExisting", async () => {
+    const { useSongStore } = await import("./song-store")
+    const current = makeSong({ title: "Grace", artist: "", updatedAt: 100 })
+    useSongStore.setState({ songs: [current] })
+    const newer = makeSong({ title: "Grace", artist: "", sections: [makeSection()], updatedAt: 200 })
+
+    const summary = useSongStore.getState().importSongs([newer])
+
+    expect(summary).toEqual({ added: 0, updated: 0, duplicates: 1 })
+    expect(useSongStore.getState().songs).toEqual([current])
+  })
+
+  it("importSongs stamps an added song that arrived without an edit date", async () => {
+    const { useSongStore } = await import("./song-store")
+
+    useSongStore.getState().importSongs([makeSong({ title: "Undated", updatedAt: 0 })], { updateExisting: true })
+
+    expect(useSongStore.getState().songs[0].updatedAt).toBeGreaterThan(0)
   })
 
   it("deleteSong removes the song from the catalog", async () => {

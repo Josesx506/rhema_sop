@@ -60,3 +60,66 @@ export function dedupeIncomingSongs(incoming: Song[], existing: Song[]): SongDed
   }
   return { added, duplicates }
 }
+
+/**
+ * Everything an operator can see or edit about a song, with ids and dates
+ * left out: two copies of one song never share section ids, so the
+ * arrangement is compared as positions in the section list instead.
+ */
+function contentFingerprint(song: Song): string {
+  const position = new Map(song.sections.map((section, index) => [section.id, index]))
+  return JSON.stringify([
+    song.title,
+    song.artist ?? "",
+    song.ccliNumber ?? "",
+    song.linesPerBlock ?? 0,
+    song.sections.map((section) => [section.label, section.lines]),
+    song.arrangement.map((id) => position.get(id) ?? id),
+  ])
+}
+
+/** True when two songs present identically (ids and dates aside). */
+export function sameSongContent(a: Song, b: Song): boolean {
+  return contentFingerprint(a) === contentFingerprint(b)
+}
+
+export interface SongMergeResult extends SongDedupeResult {
+  /** Replacements for catalog songs the file holds a newer version of. Each
+   * keeps the catalog song's id and createdAt, so setlists and saved setlist
+   * files that point at it still resolve. */
+  updated: Song[]
+}
+
+/**
+ * Like dedupeIncomingSongs, but an incoming song that matches a catalog song
+ * replaces it when the incoming copy is strictly newer (`updatedAt`) and its
+ * content actually differs. Older, same-age, undated and identical copies
+ * stay duplicates, so re-importing an old export can never roll back a newer
+ * edit. Pure: nothing is mutated.
+ */
+export function mergeIncomingSongs(incoming: Song[], existing: Song[]): SongMergeResult {
+  const current = new Map(existing.map((song) => [songIdentityKey(song), song]))
+  const addedKeys = new Set<string>()
+  const added: Song[] = []
+  const updated = new Map<string, Song>()
+  const duplicates: Song[] = []
+  for (const song of incoming) {
+    const key = songIdentityKey(song)
+    const match = current.get(key)
+    if (!match) {
+      current.set(key, song)
+      addedKeys.add(key)
+      added.push(song)
+      continue
+    }
+    const newer = (song.updatedAt || 0) > (match.updatedAt || 0)
+    if (addedKeys.has(key) || !newer || sameSongContent(song, match)) {
+      duplicates.push(song)
+      continue
+    }
+    const replacement = { ...song, id: match.id, createdAt: match.createdAt }
+    current.set(key, replacement)
+    updated.set(key, replacement)
+  }
+  return { added, updated: [...updated.values()], duplicates }
+}

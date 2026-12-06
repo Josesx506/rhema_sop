@@ -63,13 +63,15 @@ async function readXmlFile(extensionLabel: string): Promise<string | null> {
  * what was skipped. Nothing new is information, not success — a success
  * toast reading "Imported 0 songs" is what made repeat imports look fine.
  */
-function reportImport(added: number, skipped: string[]): void {
+function reportImport(added: number, skipped: string[], updated = 0): void {
   const description = skipped.length > 0 ? `Skipped ${skipped.join(", ")}` : undefined
-  if (added === 0) {
+  if (added === 0 && updated === 0) {
     toast.info(skipped.length > 0 ? "Nothing new to import" : "No songs to import", { description })
     return
   }
-  toast.success(`Imported ${added} song${added === 1 ? "" : "s"}`, { description })
+  const count = (n: number) => `${n} song${n === 1 ? "" : "s"}`
+  const parts = [added > 0 ? `Imported ${count(added)}` : "", updated > 0 ? `${added > 0 ? "updated" : "Updated"} ${count(updated)}` : ""]
+  toast.success(parts.filter(Boolean).join(", "), { description })
 }
 
 function SongRow({
@@ -200,8 +202,12 @@ export function SongCatalogPanel() {
       try {
         const imported = await importCatalogFile()
         if (!imported) return
-        const { added, duplicates } = useSongStore.getState().importSongs(imported)
-        reportImport(added, duplicates > 0 ? [`${duplicates} already in the catalog`] : [])
+        // Only this format carries an edit date, so only it may replace a
+        // catalog song with a newer copy of itself.
+        const { added, updated, duplicates } = useSongStore
+          .getState()
+          .importSongs(imported, { updateExisting: true })
+        reportImport(added, duplicates > 0 ? [`${duplicates} already in the catalog`] : [], updated)
       } catch (err) {
         toast.error("Catalog import failed", { description: String(err instanceof Error ? err.message : err) })
       }
