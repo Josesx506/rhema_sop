@@ -2,7 +2,7 @@
 
 Fork releases of Rhema (rhema_sop). Dates are release dates.
 
-## Unreleased
+## 0.4.4 — 2026-12-05
 
 ### Added
 
