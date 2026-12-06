@@ -42,9 +42,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Pinned on purpose. `stable` moved to 1.100.1 between v0.4.3 and v0.4.4
+      # and its cargo lays out target/**/build as `<pkg>/<hash>/out` instead
+      # of `<pkg>-<hash>/out`. ort-sys 2.0.0-rc.13 walks up a fixed number of
+      # directories from OUT_DIR to drop DirectML.dll beside the exe, lands
+      # one level short, and panics on Windows (build/dynamic_link.rs:42).
+      # 1.98.1 is what built v0.4.3. Raise it together with an ort upgrade.
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.98.1"
           targets: ${{ matrix.target }}
 
       - name: Install Bun
